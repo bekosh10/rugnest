@@ -960,7 +960,7 @@ $('#bExport').onclick = async () => {
       const so = ((S.so && S.so.soNumber) || '').replace(/\D/g, '') || 'order';
       const byTab = {};
       for (const f of files) { const it = f.it; if (it && it.machine === 'מגנטי') { const d = await PDFLib.PDFDocument.load(f.data); const z = d.getPage(0).getSize(); const art = S.allArts[it.art], pg0 = art && art.pages[it.vpage != null ? it.vpage : it.page];
-          (byTab[it.tab] = byTab[it.tab] || []).push({ bytes: f.data, w: z.width, h: z.height, qty: it.qty, color: it.row.color, name: it.name.replace(/\.pdf$/i, ''), thumb: thumbOf(it, pg0) }); } }
+          (byTab[it.tab] = byTab[it.tab] || []).push({ bytes: f.data, w: z.width, h: z.height, qty: it.qty, color: it.row.color, name: it.name.replace(/\.pdf$/i, ''), thumb: (() => { try { return thumbOf(it, pg0) || ''; } catch (e) { return ''; } })() }); } }
       const nested = S.shellVersion >= 2, efi = [];
       for (const [t, gs] of Object.entries(byTab)) {
         const job = layJob(t), base = `${so} tamnon ${job}`.toLowerCase();
@@ -972,7 +972,7 @@ $('#bExport').onclick = async () => {
         try {
           const jt = await C.buildShulchanJob(gs.map(g => ({ ...g })), layOpts(t), `${so} tamnon ${job}`, PDFLib);
           efi.push({ sub: nested ? ['EFI'] : 'EFI', name: `${so} tamnon ${job}.shulchan`, data: new TextEncoder().encode(jt) });
-        } catch (e) { console.error(e); }
+        } catch (e) { console.error(e); toast('קובץ לשולחן הפריסה לא נוצר: ' + esc(String(e && (e.stack || e.message) || e)).slice(0, 400), 20000); }
       }
       files.push(...efi);
     } catch (e) { console.error(e); toast('פריסת EFI לא נוצרה: ' + esc(e.message || e)); }
