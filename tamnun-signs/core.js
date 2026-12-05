@@ -1177,6 +1177,58 @@ async function buildLayoutPdfs(groups, o, label, PDFLib) {
   return { print: await pr.save(RIP_SAVE), printSheets, cut: await cu.save(RIP_SAVE), proof: await pf.save(RIP_SAVE), sheets: sheets.map(s => ({ w: s.W / CM, h: s.H / CM, n: s.cells.length, copies: s.copies, collect: !!s.collect })) };
 }
 
+
+// ---- job file for "שולחן הפריסה" (layout-bench): the same sheets, editable there
+// one PDF with a page per sign, each page already with its bleed (enlarged copy under the sign) and a TrimBox
+async function buildShulchanJob(groups, o, jobName, PDFLib) {
+  o = { ...LAYOUT_DEF, ...(o || {}) };
+  for (const g of groups) if (!g.w) { const d = await PDFLib.PDFDocument.load(g.bytes); const { width, height } = d.getPage(0).getSize(); g.w = width; g.h = height; }
+  const sheets = planLayout(groups, o);
+  const K = 72 / 25.4, B = (o.bleed != null ? o.bleed : LAYOUT_DEF.bleed) * 10;   // mm
+  const bp = B * K, r3 = v => Math.round(v * 1000) / 1000;
+  const doc = await PDFLib.PDFDocument.create();
+  for (const g of groups) {
+    const [e] = await doc.embedPdf(g.bytes, [0]);
+    const pw = g.w + 2 * bp, ph = g.h + 2 * bp, pg = doc.addPage([pw, ph]);
+    if (bp > 0) pg.drawPage(e, { x: 0, y: 0, width: pw, height: ph });       // bleed: the sign stretched under itself
+    pg.drawPage(e, { x: bp, y: bp, width: g.w, height: g.h });
+    pg.setTrimBox(bp, bp, g.w, g.h);
+  }
+  const u8 = await doc.save(RIP_SAVE);
+  let bin = ''; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  const b64 = typeof btoa === 'function' ? btoa(bin) : Buffer.from(u8).toString('base64');
+  const fid = 'f_tamnon';
+  const items = groups.map((g, k) => ({
+    id: 'i_tamnon_' + k, no: k + 1, color: `hsl(${Math.round((k + 1) * 137.508) % 360} 62% 64%)`, name: g.name || `sign ${k + 1}`,
+    kind: 'pdf', fid, page: k, thumb: g.thumb || '', src: '', ow: r3((g.w + 2 * bp) / K), oh: r3((g.h + 2 * bp) / K),
+    sx: 1, sy: 1, trim: [B, B, B, B], bleed: B, space: 0, cutMode: 'rect', contours: null, spots: [], frame: true,
+    orient: 'auto', qty: g.qty || 0, fill: false, group: '', lockScale: true, sample: false, dpiInfo: '',
+  }));
+  const top = t => (t ? o.collectTop : o.top) * 10, bot = o.bottom * 10;
+  const out = sheets.map((s, si) => {
+    const W = s.W / K, H = s.H / K;
+    const xs = s.cells.map(c => c.x / K), side = Math.max(0, Math.min(...xs, ...s.cells.map(c => W - (c.x + c.w) / K)));
+    return {
+      sid: 's_tamnon_' + si, mediaId: null, manual: true, minLen: 0, qty: s.copies,
+      ov: { type: 'sheet', w: r3(W), h: r3(H) },
+      tgA: { t: Math.max(0, top(s.collect) - B), b: Math.max(0, bot - B), l: Math.max(0, side - B), r: Math.max(0, side - B) },
+      dotsOv: { on: true, ref: 'edge', o: 5, d: 6, f: 50.8, dir: 'h', corner: 'BR', fifth: true, dist: 0, clear: 2 },
+      tmOn: { tamnon_lbl: true, tamnon_hash: !!s.collect },
+      // same place as in the print file: net box top-left minus the bleed; our 90° turn is counter-clockwise = 270 there
+      placements: s.cells.map((c, ci) => ({ pid: `p_tamnon_${si}_${ci}`, iid: 'i_tamnon_' + c.g,
+        x: r3(c.x / K - B), y: r3((s.H - c.y - c.h) / K - B), rot: c.rot ? 270 : 0, fx: false, fy: false })),
+    };
+  });
+  const textsAdd = [
+    // ends 5 cm left of the 2nd bottom dot (dot edge at 2+6+50.8 mm from the right)
+    { id: 'tamnon_lbl', name: 'תמנון – פרטי גיליון', on: false, pos: 'br', dx: 108.8, dy: 3, size: 16, color: '#000000', text: '<job.name>   sheet <sheet.index>/<sheet.count> x <sheet.copies>' },
+    { id: 'tamnon_hash', name: 'תמנון – השלמות', on: false, pos: 'tc', dx: 0, dy: 10, size: 40, color: '#000000', text: 'HASHLAMOT' },
+  ];
+  const job = { app: 'layout-bench', v: 3, id: 'job_tamnon_' + Date.now(), name: jobName, updated: Date.now(), uid: 100000, nextNo: groups.length + 1, cur: 0,
+    items, sheets: out, settings: { textsAdd }, files: { [fid]: { name: jobName + '.pdf', b64 } } };
+  return JSON.stringify(job);
+}
+
 /* ================================================================ REPORT (xlsx) */
 async function buildReport(plan, tabs, so, ExcelJS) {
   const wb = new ExcelJS.Workbook();
@@ -1208,6 +1260,6 @@ async function buildReport(plan, tabs, so, ExcelJS) {
 }
 
 const api = { CORE_VERSION, norm, numsOf, wordsOf, textScore, classifyPixels, sizeFromText, machineOf, MACHINES, COLOR_HE,
-  formatLabel, makeName, toEnglish, EN_PHRASES, EN_WORDS, readTableXlsx, readSO, analyzeArtwork, matchTab, buildPlan, sameSize, matchWords, buildItemPdf, buildReport, fileSafe, planLayout, buildLayoutPdfs, layoutWidthFor, layoutCollectFor, layoutKind, layoutKindOfSize, LAYOUT_DEF };
+  formatLabel, makeName, toEnglish, EN_PHRASES, EN_WORDS, readTableXlsx, readSO, analyzeArtwork, matchTab, buildPlan, sameSize, matchWords, buildItemPdf, buildReport, fileSafe, planLayout, buildLayoutPdfs, layoutWidthFor, layoutCollectFor, layoutKind, layoutKindOfSize, buildShulchanJob, LAYOUT_DEF };
 if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TamnunCore = api;
 })(typeof self !== 'undefined' ? self : this);

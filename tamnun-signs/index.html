@@ -959,7 +959,8 @@ $('#bExport').onclick = async () => {
     try {
       const so = ((S.so && S.so.soNumber) || '').replace(/\D/g, '') || 'order';
       const byTab = {};
-      for (const f of files) { const it = f.it; if (it && it.machine === 'מגנטי') { const d = await PDFLib.PDFDocument.load(f.data); const z = d.getPage(0).getSize(); (byTab[it.tab] = byTab[it.tab] || []).push({ bytes: f.data, w: z.width, h: z.height, qty: it.qty, color: it.row.color }); } }
+      for (const f of files) { const it = f.it; if (it && it.machine === 'מגנטי') { const d = await PDFLib.PDFDocument.load(f.data); const z = d.getPage(0).getSize(); const art = S.allArts[it.art], pg0 = art && art.pages[it.vpage != null ? it.vpage : it.page];
+          (byTab[it.tab] = byTab[it.tab] || []).push({ bytes: f.data, w: z.width, h: z.height, qty: it.qty, color: it.row.color, name: it.name.replace(/\.pdf$/i, ''), thumb: thumbOf(it, pg0) }); } }
       const nested = S.shellVersion >= 2, efi = [];
       for (const [t, gs] of Object.entries(byTab)) {
         const job = layJob(t), base = `${so} tamnon ${job}`.toLowerCase();
@@ -967,6 +968,11 @@ $('#bExport').onclick = async () => {
         for (const ps of r.printSheets)
           efi.push({ sub: nested ? ['EFI', job.toLowerCase()] : 'EFI', name: `${base}${ps.collect ? ' hashlamot' : ''} ${String(ps.no).padStart(3, '0')}x${ps.copies}.pdf`, data: ps.bytes });
         efi.push({ sub: nested ? ['EFI', 'cut'] : 'EFI', name: `${base} cut.pdf`, data: r.cut });
+        // in addition: the same sheets as a job for שולחן הפריסה (open it there to make changes)
+        try {
+          const jt = await C.buildShulchanJob(gs.map(g => ({ ...g })), layOpts(t), `${so} tamnon ${job}`, PDFLib);
+          efi.push({ sub: nested ? ['EFI'] : 'EFI', name: `${so} tamnon ${job}.shulchan`, data: new TextEncoder().encode(jt) });
+        } catch (e) { console.error(e); }
       }
       files.push(...efi);
     } catch (e) { console.error(e); toast('פריסת EFI לא נוצרה: ' + esc(e.message || e)); }
