@@ -1212,20 +1212,14 @@ async function buildShulchanJob(groups, o, jobName, PDFLib) {
       sid: 's_tamnon_' + si, mediaId: null, manual: true, minLen: 0, qty: s.copies,
       ov: { type: 'sheet', w: r3(W), h: r3(H) },
       tgA: { t: Math.max(0, top(s.collect) - B), b: Math.max(0, bot - B), l: Math.max(0, side - B), r: Math.max(0, side - B) },
-      dotsOv: { on: true, ref: 'edge', o: 5, d: 6, f: 50.8, dir: 'h', corner: 'BR', fifth: true, dist: 0, clear: 2 },
-      tmOn: { tamnon_lbl: true, tamnon_hash: !!s.collect },
+      // no dots / sheet texts of our own – שולחן הפריסה adds its own marks automatically
       // same place as in the print file: net box top-left minus the bleed; our 90° turn is counter-clockwise = 270 there
       placements: s.cells.map((c, ci) => ({ pid: `p_tamnon_${si}_${ci}`, iid: 'i_tamnon_' + c.g,
         x: r3(c.x / K - B), y: r3((s.H - c.y - c.h) / K - B), rot: c.rot ? 270 : 0, fx: false, fy: false })),
     };
   });
-  const textsAdd = [
-    // ends 5 cm left of the 2nd bottom dot (dot edge at 2+6+50.8 mm from the right)
-    { id: 'tamnon_lbl', name: 'תמנון – פרטי גיליון', on: false, pos: 'br', dx: 108.8, dy: 3, size: 16, color: '#000000', text: '<job.name>   sheet <sheet.index>/<sheet.count> x <sheet.copies>' },
-    { id: 'tamnon_hash', name: 'תמנון – השלמות', on: false, pos: 'tc', dx: 0, dy: 10, size: 40, color: '#000000', text: 'HASHLAMOT' },
-  ];
   const job = { app: 'layout-bench', v: 3, id: 'job_tamnon_' + Date.now(), name: jobName, updated: Date.now(), uid: 100000, nextNo: groups.length + 1, cur: 0,
-    items, sheets: out, settings: { textsAdd }, files: { [fid]: { name: jobName + '.pdf', b64 } } };
+    items, sheets: out, files: { [fid]: { name: jobName + '.pdf', b64 } } };
   return JSON.stringify(job);
 }
 
