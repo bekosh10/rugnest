@@ -189,6 +189,7 @@ svg .hitr{fill:transparent;cursor:pointer}
 .item.sel{outline:3px solid #2563eb;outline-offset:1px}
 .pickbtn{align-self:flex-start;color:var(--accent);border-color:var(--accent)}.pickbtn svg{width:15px;height:15px;stroke:var(--accent)}
 .againbtn{color:var(--ink)}
+.shacts{display:inline-flex;gap:6px;margin-inline-start:8px}.shacts .btn[disabled]{opacity:.45;cursor:default}
 .turnnote{font-size:12px;color:var(--muted);margin-top:4px}
 .maph{font-size:15px;margin:18px 0 4px}.maplist{display:flex;flex-direction:column;gap:6px;margin:8px 0}
 .maprow{display:grid;grid-template-columns:1fr 1.4fr auto auto;gap:6px;align-items:center}
@@ -979,7 +980,41 @@ async function buildPrint(sheetList, s, progress) {
 
 /* ---------- compute + render ---------- */
 const packCache = new Map();
-let frozenPack = new Map(), lastPack = [], lastPackJob = null, loadedSet = null;   // layout saved with a job
+let frozenPack = new Map(), lastPack = [], lastPackJob = null, loadedSet = null, localEdit = null;
+const sgFor = (g, s = S()) => g === 'table' ? { ...s, maxW: s.pmW, mx: s.pmMx, gap: s.pmGap } : s;
+// the layout (before merging copies) of one kind of sheet, and which of its sheets holds a given placed rug
+function groupLayout(g) { const e = lastPack.find(([k]) => JSON.parse(k)[0] === g); return e ? e[1].map(sh => ({ ...sh, items: [...sh.items] })) : null; }
+const samePlace = (a, b) => a.rowId === b.rowId && Math.abs(a.X - b.X) < 0.01 && Math.abs(a.Y - b.Y) < 0.01;
+function placedOnCurrent() { const sh = sheets[curSheet]; if (!sh || selRow == null) return null; const it = sh.items.find(i => i.rowId === selRow); return it ? { sh, it } : null; }
+function relayoutSheet(drop) {
+  const sh = sheets[curSheet]; if (!sh || sh.group === 'full') return;
+  const lay = groupLayout(sh.group); if (!lay) return;
+  const ref = drop ? drop.it : sh.items[0];
+  const k = lay.findIndex(x => x.items.some(i => samePlace(i, ref))); if (k < 0) return;
+  const rest = drop ? lay[k].items.filter(i => !samePlace(i, drop.it)) : lay[k].items;
+  const re = rest.length ? pack(rest.map(({ X, Y, pw, pl, rot, x, y, ...o }) => o), sgFor(sh.group)) : [];
+  lay.splice(k, 1, ...re.map(x => ({ W: x.W, H: x.H, items: x.items })));
+  localEdit = { g: sh.group, layout: lay };
+}
+function removeFromSheet() {
+  const p = placedOnCurrent(); if (!p) { setStatus('בחרי קודם שטיח בגיליון (לחיצה עליו)'); return; }
+  const r = rows.find(x => x.id === p.it.rowId); if (!r) return;
+  if (!confirm(`להסיר את ״${r.name}״ ${r.w}×${r.l} (${r.order || ''}) מהגיליון הזה?\nרק הגיליון הזה יסודר מחדש. שאר הגיליונות לא משתנים.`)) return;
+  if (p.sh.group !== 'full') relayoutSheet(p);
+  if ((r.qty || 1) > 1) r.qty -= 1; else rows = rows.filter(x => x !== r);
+  selRow = null; update(); setStatus(`הוסר: ${r.name} ${r.w}×${r.l}. רק הגיליון הזה סודר מחדש`);
+}
+function repackThisSheet() { relayoutSheet(null); update(); setStatus('הגיליון הזה סודר מחדש. שאר הגיליונות לא השתנו'); }
+// export one sheet only: print + cut of the sheet on screen
+async function exportThisSheet() {
+  const sh = sheets[curSheet]; if (!sh) return;
+  setStatus(`מייצא את ${sheetId(sh)}…`);
+  try {
+    await save(new Blob([await buildPrint([sh], S(), setStatus)], { type: 'application/pdf' }), printName(sh));
+    if (sh.group !== 'full') await save(new Blob([await buildCut([sh])], { type: 'application/pdf' }), cutName(sh));
+    setStatus(`יוצא: ${sheetId(sh)}`);
+  } catch (e) { setStatus('הייצוא נכשל: ' + (e.message || e)); }
+}   // layout saved with a job
 function compute() {
   const s = S();
   const groups = { rug: [], table: [], pm: [] }; fullRoll = []; tooBig = [];
@@ -998,12 +1033,18 @@ function compute() {
   }
   sheets = []; lastPack = []; lastPackJob = jobId;
   for (const g of ['rug', 'table', 'pm']) if (groups[g].length) {
-    const sg = g === 'table' ? { ...s, maxW: s.pmW, mx: s.pmMx, gap: s.pmGap } : s;   // runners + placemats run together on the 320 roll
+    const sg = sgFor(g, s);   // runners + placemats run together on the 320 roll
     const sig = JSON.stringify([sg, groups[g].map(i => [i.rowId, i.w, i.l, i.fileKey, i.name, i.order])]);
     // a saved job keeps its layout: same items + same settings -> the exact sheets that were exported
     const loose = JSON.stringify([g, sg, groups[g].map(i => [i.rowId, i.w, i.l, i.order])]);
     let res;
-    if (frozenPack.has(loose)) {
+    const le = localEdit && localEdit.g === g ? localEdit : null;
+    if (le && le.layout.reduce((a, sh) => a + sh.items.length, 0) === groups[g].length) {
+      // one sheet was changed by hand: the other sheets of this kind stay exactly as they were
+      const byRow = new Map(groups[g].map(i => [i.rowId, i]));
+      res = le.layout.map(sh => ({ ...sh, items: sh.items.map(it => { const cur = byRow.get(it.rowId); return cur ? { ...it, fileKey: cur.fileKey, name: cur.name } : it; }) }));
+      frozenPack.set(loose, res.map(sh => ({ W: sh.W, H: sh.H, items: sh.items })));
+    } else if (frozenPack.has(loose)) {
       const byRow = new Map(groups[g].map(i => [i.rowId, i]));
       res = frozenPack.get(loose).map(sh => ({ ...sh, items: sh.items.map(it => { const cur = byRow.get(it.rowId); return cur ? { ...it, fileKey: cur.fileKey, name: cur.name } : it; }) }));
     } else {
@@ -1013,6 +1054,7 @@ function compute() {
     lastPack.push([loose, res.map(sh => ({ W: sh.W, H: sh.H, items: sh.items }))]);
     sheets.push(...res.map(sh => { const o = { ...sh, group: g }; o.dots = marks(o); return o; }));
   }
+  localEdit = null;
   fullRoll.sort((a, b) => ordNum(a.order) - ordNum(b.order));
   for (const it of fullRoll) {   // full roll width: one page each, media width x ordered length, art fills the page (cover), nothing else
     const W = s.fullW, H = Math.max(it.w, it.l);
@@ -1373,8 +1415,10 @@ function renderSheets() {
   svg.onclick = e => { const h = e.target.closest('.hitr'); if (h) selectRow(+h.dataset.row, true); };
   const used = sh.items.reduce((a, i) => a + i.pw * i.pl, 0);
   tb.innerHTML = `<span class="ttl mono" title="השם שמודפס בשולי הגיליון">${esc(typeof sheetLabel === 'function' ? sheetLabel(sh) : 'גיליון ' + (curSheet + 1))}</span><span class="gtag ${sh.group}">${{ rug: 'שטיחים', table: 'ראנרים ופלייסמנטים', pm: 'פלייסמנטים', full: 'רוחב מלא' }[sh.group]}</span><span class="chip"><b>${sh.W.toFixed(1)} × ${sh.H.toFixed(1)}</b> ס״מ</span>${sh.group === 'full' ? '<span class="chip">ממלא את הדף, בלי נקודות ובלי קאט</span>' : `<span class="chip">${sh.items.length} שטיחים</span><span class="chip">פחת <b>${Math.round(100 - 100 * used / (sh.W * sh.H))}%</b></span>`}
-    <span class="seg" role="group" aria-label="תצוגה"><button type="button" data-v="art" aria-pressed="${viewMode === 'art'}">גרפיקה</button><button type="button" data-v="box" aria-pressed="${viewMode === 'box'}">מסגרות</button></span>`;
+    <span class="seg" role="group" aria-label="תצוגה"><button type="button" data-v="art" aria-pressed="${viewMode === 'art'}">גרפיקה</button><button type="button" data-v="box" aria-pressed="${viewMode === 'box'}">מסגרות</button></span>
+    <span class="shacts"><button type="button" class="btn sm ghost" id="shDel" title="הסרת השטיח שבחרת מהגיליון הזה. רק הגיליון הזה יסודר מחדש" ${placedOnCurrent() ? '' : 'disabled'}>🗑 הסרת השטיח</button>${sh.group !== 'full' ? '<button type="button" class="btn sm ghost" id="shRepack" title="סידור מחדש של הגיליון הזה בלבד">↻ סידור הגיליון</button>' : ''}<button type="button" class="btn sm" id="shExp" title="ייצוא הדפסה וחיתוך של הגיליון הזה בלבד">⬇ ייצוא הגיליון</button></span>`;
   tb.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { viewMode = b.dataset.v; renderSheets(); });
+  $('shDel').onclick = removeFromSheet; if ($('shRepack')) $('shRepack').onclick = repackThisSheet; $('shExp').onclick = exportThisSheet;
   th.innerHTML = ''; let lastG = null;
   sheets.forEach((s, idx) => {
     if (s.group !== lastG) { lastG = s.group; const lb = document.createElement('span'); lb.className = 'gsep ' + s.group; lb.textContent = { rug: 'שטיחים', table: 'ראנרים', pm: 'פלייסמנטים', full: 'רוחב מלא' }[s.group]; th.append(lb); }
