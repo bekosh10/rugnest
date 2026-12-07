@@ -59,7 +59,8 @@ function setupProtocols() {
 }
 
 /* ---------- window ---------- */
-let win = null, pendingOpen = null;
+let win = null, pendingOpen = null, allowClose = false, closeTimer = null, quitting = false;
+app.on('before-quit', () => { quitting = true; });
 function createWindow() {
   win = new BrowserWindow({
     width: 1500, height: 950, minWidth: 1000, minHeight: 650, title: 'סידור שטיחים לזונד',
@@ -69,6 +70,13 @@ function createWindow() {
   win.loadURL('app://rugnest/index.html');
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('did-finish-load', () => { if (pendingOpen) { win.webContents.send('open-job', pendingOpen); pendingOpen = null; } });
+  // closing: the page first checks whether the job was saved to its file on this computer
+  win.on('close', e => {
+    if (allowClose || !win) return;
+    e.preventDefault();
+    if (!win.webContents.isLoading()) win.webContents.send('want-close');
+    clearTimeout(closeTimer); closeTimer = setTimeout(() => { allowClose = true; if (win) win.close(); }, 30 * 60 * 1000);
+  });
   win.on('closed', () => { win = null; });
 }
 
@@ -145,7 +153,11 @@ ipcMain.handle('update:apply', async () => {
 
 /* ---------- opening a job file by double click ---------- */
 app.on('open-file', (e, p) => { e.preventDefault(); if (win && !win.webContents.isLoading()) win.webContents.send('open-job', p); else pendingOpen = p; });
-ipcMain.handle('read-job', async (e, p) => { const b = await fsp.readFile(p); return { name: path.basename(p), data: new Uint8Array(b.buffer, b.byteOffset, b.byteLength) }; });
+ipcMain.handle('read-job', async (e, p) => { const b = await fsp.readFile(p); return { name: path.basename(p), path: p, data: new Uint8Array(b.buffer, b.byteOffset, b.byteLength) }; });
+// write a job straight back to the file it came from / was saved to
+ipcMain.handle('save-to', async (e, { file, data }) => { if (!file || !/\.rugjob$/i.test(file)) throw new Error('bad path'); await fsp.writeFile(file, Buffer.from(data)); return file; });
+ipcMain.handle('close-ok', () => { allowClose = true; clearTimeout(closeTimer); setTimeout(() => { if (win) win.close(); if (quitting) app.quit(); }, 0); return true; });
+ipcMain.handle('close-cancel', () => { clearTimeout(closeTimer); quitting = false; return true; });
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(Menu.buildFromTemplate([

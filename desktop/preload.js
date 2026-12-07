@@ -11,5 +11,9 @@ contextBridge.exposeInMainWorld('rugdesk', {
   checkUpdate: () => ipcRenderer.invoke('update:check'),
   applyUpdate: () => ipcRenderer.invoke('update:apply'),
   readJob: p => ipcRenderer.invoke('read-job', p),
+  saveTo: (file, data) => ipcRenderer.invoke('save-to', { file, data }),
+  onWantClose: cb => ipcRenderer.on('want-close', () => cb()),
+  closeOk: () => ipcRenderer.invoke('close-ok'),
+  closeCancel: () => ipcRenderer.invoke('close-cancel'),
   onOpenJob: cb => ipcRenderer.on('open-job', (e, p) => cb(p)),
 });
