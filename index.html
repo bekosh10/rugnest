@@ -1510,7 +1510,7 @@ async function renderJobs() {
     d.querySelector('b').textContent = j.name;
     d.querySelector('small').textContent = `${j.orders} הזמנות · ${j.items} פריטים · ${new Date(j.at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}`;
     const ob = d.querySelector('.primary'); ob.disabled = j.id === jobId; ob.onclick = () => openJob(j.id);
-    d.querySelector('.jfile').onclick = async () => { const rec = await idb('readonly', st => st.get('job:' + j.id)); if (rec) await downloadJobFile(rec, j.name); };
+    d.querySelector('.jfile').onclick = async () => { const rec = await idb('readonly', st => st.get('job:' + j.id)); if (rec) await downloadJobFile(rec, j.name, j.id); };
     const del = d.querySelector('.jdel');
     del.onclick = () => { if (del.dataset.sure) deleteJob(j.id); else { del.dataset.sure = 1; del.textContent = 'למחוק?'; del.style.color = 'var(--bad)'; setTimeout(() => { if (del.isConnected) { delete del.dataset.sure; del.textContent = 'מחיקה'; del.style.color = ''; } }, 3000); } };
     box.append(d);
@@ -2492,10 +2492,10 @@ const restoreAfterUpdate = (() => { try { const v = sessionStorage.getItem('rn-r
 if (window.rugdesk && !restoreAfterUpdate) { rows = []; workReady = true; update(); setStatus('עבודה חדשה. עבודות קודמות נמצאות ב״העבודות שלי״'); }
 else { update(); restoreWork(); }
 /* ---------- save as + job files ---------- */
-async function downloadJobFile(rec, name) {
+async function downloadJobFile(rec, name, id) {
   const zip = new JSZip();
   const { orders, ...data } = rec;
-  data.version = 1; data.name = name;
+  data.version = 1; data.name = name; if (id) data.id = id;
   data.orderFiles = (orders || []).map(([no, f], i) => { const fn = `orders/${String(i + 1).padStart(3, '0')}_${String(no).replace(/[^\w.-]/g, '_')}.pdf`; zip.file(fn, f); return [no, fn, f.name || '']; });
   zip.file('job.json', JSON.stringify(data, null, 1));
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
@@ -2508,7 +2508,17 @@ async function openJobFile(file) {
     const orders = [];
     for (const [no, fn, orig] of data.orderFiles || []) { const z = zip.file(fn); if (z) orders.push([no, new File([await z.async('blob')], orig || (no + '.pdf'), { type: 'application/pdf' })]); }
     await doSave();
-    jobId = 'j' + Date.now();
+    // the same job opened again from its file: reopen it, don't add another copy to "העבודות שלי"
+    const list = (await idb('readonly', st => st.get('jobs'))) || [];
+    let same = data.id && list.find(j => j.id === data.id);
+    if (!same) {
+      const want = [...new Set((data.rows || []).map(r => r.order).filter(Boolean))].sort().join(',');
+      for (const j of list.filter(j => j.name === (data.name || data.job))) {
+        const r2 = await idb('readonly', st => st.get('job:' + j.id));
+        if (r2 && [...new Set((r2.rows || []).map(r => r.order).filter(Boolean))].sort().join(',') === want) { same = j; break; }
+      }
+    }
+    jobId = same ? same.id : 'j' + Date.now();
     loadRec({ ...data, orders, job: data.job || data.name || '' });
     if (!jobManual && data.name) { jobManual = true; $('jobName').value = data.name; }
     workReady = true; await doSave(); update();
@@ -2530,7 +2540,7 @@ $('saGo').onclick = async () => {
   jobManual = true; $('jobName').value = name;
   await doSave(); update();
   $('saveAsDlg').hidden = true;
-  if ($('saFile').checked) { setStatus('אורז את העבודה לקובץ…'); const rec = await idb('readonly', st => st.get('job:' + jobId)); await downloadJobFile(rec, name); }
+  if ($('saFile').checked) { setStatus('אורז את העבודה לקובץ…'); const rec = await idb('readonly', st => st.get('job:' + jobId)); await downloadJobFile(rec, name, jobId); }
   setStatus(`העבודה נשמרה בשם ${name}`);
 };
 $('jobsBtn').onclick = async () => { await doSave(); await renderJobs(); $('jobsDlg').hidden = false; };
